@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>CRC: from polynomials to hardware</title>
+<meta name="claude:search" content="Interactive slide deck explaining cyclic redundancy check (CRC-8) from polynomial long division to LFSR hardware. Includes a division stepper, error injection, unrolled parallel stages, augmented and non-augmented LFSR animations. Similar to a VLSI or digital design lecture.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#fff;--fg:#1c1f26;--mut:#6b7280;--card:#f3f4f8;--ac:#2563eb;--hi:#fde68a;--ok:#16a34a;--bad:#dc2626;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#14161b;--fg:#e8eaf0;--mut:#9aa1b0;--card:#222633;--ac:#6ea0ff;--hi:#6b5a10;--ok:#4ade80;--bad:#f87171}}
+:root[data-theme=dark]{--bg:#14161b;--fg:#e8eaf0;--mut:#9aa1b0;--card:#222633;--ac:#6ea0ff;--hi:#6b5a10;--ok:#4ade80;--bad:#f87171}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,Helvetica,Arial,sans-serif}
+.sl{display:none;max-width:980px;margin:0 auto;padding:24px 20px 80px}.sl.on{display:block}
+h1{font-size:2rem;margin:.2em 0}h2{font-size:1.5rem;margin:.2em 0 .6em;color:var(--ac)}p,li{line-height:1.55}.mut{color:var(--mut)}
+.eq{background:var(--card);border-radius:10px;padding:10px 14px;margin:10px 0;font-family:Georgia,serif;font-size:1.1rem;overflow-x:auto}
+.mono,pre,.b{font-family:ui-monospace,Menlo,Consolas,monospace}
+button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:7px 13px;margin:3px 4px 3px 0;cursor:pointer;font-size:.9rem}button.g{background:var(--card);color:var(--fg)}
+input{font:inherit;padding:5px 8px;border-radius:6px;border:1px solid var(--mut);background:var(--bg);color:var(--fg);width:7.5em}
+.box{background:var(--card);border-radius:10px;padding:12px;overflow-x:auto}pre{margin:0;line-height:1.5;font-size:.95rem}
+.w{background:var(--hi);border-radius:3px}.x{color:var(--bad);font-weight:700}.ok{color:var(--ok);font-weight:700}.bad{color:var(--bad);font-weight:700}
+.cells{display:flex;gap:4px;align-items:flex-end;margin:8px 0}.cw{text-align:center;font-size:.7rem;color:var(--mut)}
+.c{display:block;width:36px;height:36px;line-height:36px;border:2px solid var(--mut);border-radius:6px;text-align:center;font-family:ui-monospace,monospace;font-size:1.1rem;background:var(--bg);color:var(--fg)}
+.c.one{background:var(--ac);color:#fff;border-color:var(--ac)}.tap{display:block;font-size:.8rem;height:18px;color:var(--mut)}.tap.on{color:var(--bad);font-weight:700}
+.row{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:6px 0}.bit{display:inline-block;width:30px;height:34px;line-height:34px;text-align:center;margin:2px;border-radius:6px;background:var(--bg);border:2px solid var(--mut);cursor:pointer;font-family:ui-monospace,monospace}.bit.f{border-color:var(--bad);color:var(--bad)}.bit.r{border-style:dashed}
+.nav{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--card);padding:8px 14px calc(8px + env(safe-area-inset-bottom,0px));display:flex;justify-content:space-between;align-items:center}
+.str span{display:inline-block;width:20px;text-align:center;font-family:ui-monospace,monospace}.str .d{opacity:.35}.str .n{background:var(--hi);border-radius:3px}.str .z{color:var(--mut)}
+</style></head><body>
+
+<section class="sl on"><h1>CRC: from polynomials to hardware</h1><p style="font-size:1.1rem;margin:.2em 0 .8em"><b>By Mohamed Emam</b> <span class="mut">· Digital design / Physical design / VLSI engineer</span></p><p class="mut">Cyclic Redundancy Check, derived from the math, then built as logic: parallel, serial LFSR, and the non-augmented trick.</p>
+<p>Use → / ← or the buttons below. Every slide with a button is live. Edit the message once on slide 3 and the rest follow.</p>
+<div class="eq">CRC-8: P(x) = x<sup>8</sup> + x<sup>2</sup> + x + 1 = 8’h07 &nbsp; | &nbsp; M = 8’b1010_0000 &nbsp; | &nbsp; R = 8’h69</div></section>
+
+<section class="sl"><h2>1 · The idea</h2>
+<p>CRC lets the receiver check that data arrived without corruption. The message is treated as a polynomial: each bit is a coefficient, and the MSB’s position is the degree.</p>
+<p>Pick a fixed generator P(x) of degree n. Append n zeros to the message (that is multiplication by x<sup>n</sup>), divide with polynomial long division, and keep the remainder.</p>
+<div class="eq">R(x) = ( M(x) · x<sup>n</sup> ) mod P(x)</div>
+<ul><li>M(x) has k bits; the n appended zeros are the multiplication by x<sup>n</sup>.</li>
+<li>Division stops when the remainder’s degree is below n, so R is n bits.</li>
+<li>x<sup>8</sup> is <b>implicit</b> in 8’h07: a degree-8 divisor needs 9 bits, but its top bit is always 1, so we only store the lower 8 (0000_0111 = x<sup>2</sup>+x+1).</li>
+<li>All arithmetic is over GF(2): add = subtract = XOR, no carries.</li></ul></section>
+
+<section class="sl"><h2>2 · Worked example, bit by bit</h2>
+<div class="row"><label>Message (8 bits) <input id="msg" value="10100000" maxlength="8" class="mono"></label><span class="mut">Divisor = 1_0000_0111 (9 bits). Stepper uses 8 bits of message + 8 appended zeros.</span></div>
+<div class="row"><button id="d1">Next step ▶</button><button id="d2" class="g">Run all</button><button id="d3" class="g">Reset</button></div>
+<div class="box"><pre id="dv"></pre></div><p id="dn" class="mut"></p>
+<p class="mut">Rule at each step: if the leading bit of the window is 1, XOR in the divisor; if 0, XOR nothing and just slide the window one bit.</p></section>
+
+<section class="sl"><h2>3 · Send it, then check it</h2>
+<p>Subtracting R from M·x<sup>n</sup> is XOR, which in the appended-zero field is just placing R there. Transmit the codeword; it is an exact multiple of P(x).</p>
+<div class="eq">Codeword = | M(x) | R(x) | &nbsp; ⇒ &nbsp; Codeword mod P(x) = 0</div>
+<p>Receiver divides the whole codeword by P(x): remainder 0 → data OK, otherwise → corrupted.</p>
+<p><b>Click any bit to flip it</b> (dashed = CRC bits):</p><div id="cw"></div><p id="cv" style="font-size:1.1rem"></p>
+<p class="mut">CRC-n always catches any burst of up to n consecutive flipped bits (and any single-bit error). Beyond that, detection is probabilistic: about 1 − 2<sup>−n</sup> of random corruptions. Try flipping 2 or 3 scattered bits.</p></section>
+
+<section class="sl"><h2>4 · Hardware: spot the pattern</h2>
+<p>Look at the long division above: every step is a <b>shift</b>, plus an <b>XOR with 07 only if the bit shifted out of the MSB was 1</b>.</p>
+<div class="eq">if (MSB == 1) reg = (reg &lt;&lt; 1) ^ 8’h07 &nbsp; else reg = reg &lt;&lt; 1</div>
+<p>That is a shift register with XOR gates at the polynomial’s taps (bits 0, 1, 2) and the MSB fed back. Two ways to build it:</p>
+<ul><li><b>Parallel (unrolled):</b> one copy of the logic per step, laid out in space.</li><li><b>Serial (LFSR):</b> one register reused each clock, laid out in time.</li></ul></section>
+
+<section class="sl"><h2>5 · Parallel implementation</h2>
+<p>Each row is one copy of the step logic; its output feeds the next row. Row t sees the register state from the row above and the next bit of the augmented message (8 data bits, then 8 zeros).</p>
+<div class="row"><button id="p1">Next row ▶</button><button id="p2" class="g">All rows</button><button id="p3" class="g">Reset</button></div>
+<div id="par"></div><p class="mut">Each row is a full copy of the step logic. Diagonal arrows carry every bit one position toward the MSB (the shift); the leftmost bit is the feedback that goes out horizontally to the three ⊕ at bits 2, 1, 0. Blue = 1 on that wire, red = feedback active (MSB was 1). The last row is the remainder.</p></section>
+
+<section class="sl"><h2>6 · Serial implementation: augmented LFSR</h2>
+<p>One 8-bit register. Shift in the 8 message bits (k clocks), then 8 zeros (n clocks): <b>k + n = 16 clocks</b>.</p>
+<div class="eq">With initial value I: R(x) = ( I(x)·x<sup>k</sup> + M(x)·x<sup>n</sup> ) mod P(x)</div>
+<p class="mut">Caveat: the I·x<sup>k</sup> term is exact for the non-augmented machine on slide 8. In the augmented machine the init value is also pushed through the n zero clocks, so it is multiplied by x<sup>k+n</sup>. With I = 0 both agree. Try an init value on both to see.</p>
+<p>In this form <b style="color:var(--bad)">fb</b> is simply the MSB. It goes to the ⊕ at bits 2 and 1, and to the ⊕ at bit 0 where d_in is added.</p><div id="L1"></div></section>
+
+<section class="sl"><h2>7 · Can we avoid the appended zeros?</h2>
+<p>On a serial link the CRC must follow the last data bit immediately, so we can’t spend 8 extra clocks. Fold the x<sup>n</sup> multiplication into each incoming bit. Let S be the register state:</p>
+<div class="eq">S<sub>i+1</sub> = ( S<sub>i</sub>·x + M[i]·x<sup>n</sup> ) mod P &nbsp;, &nbsp; S<sub>0</sub> = I</div>
+<div class="eq">S<sub>1</sub> = ( S<sub>0</sub>·x + M[k−1]·x<sup>n</sup> ) mod P<br>S<sub>2</sub> = ( S<sub>0</sub>·x<sup>2</sup> + M[k−1]·x<sup>n+1</sup> + M[k−2]·x<sup>n</sup> ) mod P</div>
+<p class="mut">using ( (A mod P) + B ) mod P = ( A + B ) mod P.</p>
+<div class="eq">S<sub>k</sub> = ( S<sub>0</sub>·x<sup>k</sup> + Σ<sub>j=0..k−1</sub> M[j]·x<sup>n+j</sup> ) mod P<br>&nbsp;&nbsp;&nbsp;= ( S<sub>0</sub>·x<sup>k</sup> + x<sup>n</sup>·Σ M[j]·x<sup>j</sup> ) mod P<br>&nbsp;&nbsp;&nbsp;= ( I·x<sup>k</sup> + M(x)·x<sup>n</sup> ) mod P ✔ same formula</div>
+<p><b>Hardware:</b> M[i]·x<sup>n</sup> lands at the register’s MSB position, so add it to the MSB and use the sum as the new MSB / feedback: <b>fb = MSB ⊕ d_in</b>. What’s left at the input is 0·x<sup>i</sup>, and XOR with zero is just a wire, so fb feeds the LSB directly.</p></section>
+
+<section class="sl"><h2>8 · Non-augmented LFSR: done in k clocks</h2>
+<div class="eq">fb = MSB ⊕ d_in ; reg = { reg[6:0], 1’b0 } ^ ( fb ? 8’h07 : 0 )</div>
+<p>The <b style="color:var(--bad)">fb</b> signal (red) is MSB ⊕ d_in. It goes straight into bit 0 and into the ⊕ taps at bits 1 and 2. Watch it change on every clock.</p><div id="L2"></div>
+<p>Same remainder (8’h69) as the 16-clock augmented machine, in <b>8 clocks</b>, so the CRC can be appended right after the last data bit.</p></section>
+
+<section class="sl"><h2>Key takeaways</h2>
+<ul><li><b>Math:</b> R(x) = ( M(x)·x<sup>n</sup> ) mod P(x), with XOR arithmetic over GF(2).</li>
+<li><b>Check:</b> send M | R, and the receiver’s remainder must be zero.</li>
+<li><b>Hardware:</b> shift, plus XOR with the polynomial when the MSB is 1. That is an LFSR.</li>
+<li><b>Non-augmented LFSR:</b> fb = MSB ⊕ d_in gives the same remainder in k clocks instead of k+n.</li></ul>
+<div class="eq" style="font-family:system-ui,sans-serif"><b>Mohamed Emam</b><br><span class="mut">Digital design / Physical design / VLSI engineer</span><br><a href="https://www.linkedin.com/in/mohamed-emam-a5b02324a" target="_blank" rel="noopener" style="color:var(--ac)">linkedin.com/in/mohamed-emam-a5b02324a</a></div>
+<p class="mut">Questions or corrections are welcome. Message me on LinkedIn.</p></section>
+
+<div class="nav"><button id="pv" class="g">← Prev</button><span class="mut"><span id="pg"></span> · CRC by Mohamed Emam</span><button id="nx">Next →</button></div>
+
+<script>
+const P=7,$=id=>document.getElementById(id),bitsOf=(v,n)=>Array.from({length:n},(_,i)=>(v>>(n-1-i))&1);
+let msg="10100000";const M=()=>bitsOf(parseInt(msg,2),8),hex=v=>"8’h"+v.toString(16).toUpperCase().padStart(2,"0");
+function next(mode,s,b){const fb=mode=="aug"?(s>>7)&1:((s>>7)&1)^b;let n=(s<<1)&255;if(mode=="aug")n|=b;if(fb)n^=P;return[n,fb]}
+function run(mode,init){let s=init,L=[];const st=mode=="aug"?M().concat(Array(8).fill(0)):M();st.forEach(b=>{const[n,fb]=next(mode,s,b);L.push({b,fb,s:n});s=n});return L}
+const G=[1,...bitsOf(P,8)];
+function divide(a){let w=a.slice(),S=[];for(let i=0;i<8;i++){const b=w.slice(),x=w[i];if(x)G.forEach((g,j)=>w[i+j]^=g);S.push({i,x,b,a:w.slice()})}return S}
+const remOf=()=>divide(M().concat(Array(8).fill(0)))[7].a.slice(8);
+// slide 2
+let ds=0;
+const hl=(a,i,len)=>a.map((v,j)=>j>=i&&j<i+len?`<span class=w>${v}</span>`:v).join("");
+function drawDiv(){let h="";const S=divide(M().concat(Array(8).fill(0)));
+ for(let k=0;k<ds;k++){const t=S[k],pad=" ".repeat(t.i);
+  h+=`step ${k+1}: MSB=${t.x}\n  ${hl(t.b,t.i,9)}\n${t.x?`⊕ ${pad}${G.join("")}\n`:`⊕ ${pad}000000000  (skip)\n`}  ${hl(t.a,t.i,9)}\n\n`}
+ if(!ds)h="Augmented message: "+M().join("")+" 00000000\nPress “Next step”.";
+ $("dv").innerHTML=h;const r=remOf();$("dn").innerHTML=ds==8?`Done: remainder = ${r.join("")} = <b>${hex(parseInt(r.join(""),2))}</b>`:`Step ${ds} of 8`}
+$("d1").onclick=()=>{if(ds<8)ds++;drawDiv()};$("d2").onclick=()=>{ds=8;drawDiv()};$("d3").onclick=()=>{ds=0;drawDiv()};
+$("msg").oninput=e=>{const v=e.target.value;if(/^[01]{8}$/.test(v)){msg=v;ds=0;fl={};drawAll()}};
+// slide 3
+let fl={};
+function drawCw(){const cw=M().concat(remOf());let h="";cw.forEach((b,i)=>{const f=fl[i];h+=`<span class="bit${f?" f":""}${i>=8?" r":""}" data-i="${i}">${b^(f?1:0)}</span>`});$("cw").innerHTML=h;
+ const rx=cw.map((b,i)=>b^(fl[i]?1:0)),r=divide(rx)[7].a.slice(8),z=r.every(v=>!v),nf=Object.keys(fl).filter(k=>fl[k]).length;
+ $("cv").innerHTML=`Receiver remainder: <span class=mono>${r.join("")}</span> → `+(z?(nf?`<span class=bad>passes although ${nf} bit(s) flipped (undetected!)</span>`:`<span class=ok>zero → data correct</span>`):`<span class=bad>non-zero → data corrupted</span>`)}
+$("cw").onclick=e=>{const i=e.target.dataset.i;if(i!=null){fl[i]=!fl[i];drawCw()}};
+// cells
+function cells(s,fb,mode){let h="";for(let i=7;i>=0;i--){const t=i<3&&mode!=null;h+=`<div class=cw>b${i}<span class="c${(s>>i)&1?" one":""}">${(s>>i)&1}</span><span class="tap${t&&fb?" on":""}">${t?"⊕":""}</span></div>`}return h}
+// slide 5
+let pr=0;
+function drawPar(){const L=run("aug",0);let h="";for(let t=0;t<pr;t++){const o=L[t];h+=`<div class=row><b class=mono style="width:3.2em">t=${t+1}</b><div class=cells>${cells(o.s,o.fb,1)}</div><span class=mut>in=${o.b} fb=${o.fb}</span>${t==15?`<b>→ ${hex(o.s)}</b>`:""}</div>`}
+ $("par").innerHTML=h||"<p class=mut>Press “Next row”.</p>"}
+$("p1").onclick=()=>{if(pr<16)pr++;drawPar()};$("p2").onclick=()=>{pr=16;drawPar()};$("p3").onclick=()=>{pr=0;drawPar()};
+// LFSR widget
+function mk(id,mode){const r=$(id);r.innerHTML=`<div class=row><label>Init I (hex) <input class=ini value="00"></label><button class=st>Clock ▶</button><button class="au g">Auto</button><button class="rs g">Reset</button></div><div class=cells></div><div class=info></div><div class=str></div>`;
+ const q=c=>r.querySelector(c),total=mode=="aug"?16:8;let s,t,tm,fb=0;
+ const stream=()=>mode=="aug"?M().concat(Array(8).fill(0)):M();
+ function reset(){clearInterval(tm);tm=null;s=(parseInt(q(".ini").value,16)||0)&255;t=0;fb=0;draw()}
+ function draw(){q(".cells").innerHTML=cells(s,fb,1);const st=stream();
+  q(".info").innerHTML=`<p class=mono>clock ${t}/${total} &nbsp; state=${bitsOf(s,8).join("")} (${hex(s)}) ${t<total?`&nbsp; next in=${st[t]}`:""}</p>`+(t==total?`<p><b class=ok>Done after ${t} clocks → remainder ${hex(s)}</b>${mode=="aug"?"":" (no zeros needed)"}</p>`:"");
+  q(".str").innerHTML="input: "+st.map((b,i)=>`<span class="${i<t?"d":i==t?"n":""}${mode=="aug"&&i>=8?" z":""}">${b}</span>`).join("")}
+ function step(){if(t>=total){clearInterval(tm);return}const[n,f]=next(mode,s,stream()[t]);s=n;fb=f;t++;draw()}
+ q(".st").onclick=step;q(".rs").onclick=reset;q(".ini").oninput=reset;
+ q(".au").onclick=()=>{if(tm){clearInterval(tm);tm=null}else{if(t>=total)reset();tm=setInterval(step,550)}};reset();return reset}
+let rs=[];function drawAll(){drawDiv();drawCw();drawPar();rs.forEach(f=>f())}
+rs=[mk("L1","aug"),mk("L2","non")];drawAll();
+// ---- schematics (function declarations override the earlier simple versions)
+var MID="x";
+function ln(x1,y1,x2,y2,on,k,ar){return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${on?(k||"var(--ac)"):"var(--mut)"}" stroke-width="${on?2.6:1.4}" opacity="${on?1:.5}"${ar?` marker-end="url(#a${MID})"`:""}/>`}
+function xr(x,y,on){const c=on?"var(--bad)":"var(--mut)";return `<circle cx="${x}" cy="${y}" r="11" fill="var(--bg)" stroke="${c}" stroke-width="2"/><path d="M${x-11} ${y}H${x+11}M${x} ${y-11}V${y+11}" stroke="${c}" stroke-width="1.5" fill="none"/>`}
+function defs(){return `<defs><marker id="a${MID}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs>`}
+function txt(x,y,s,o){return `<text x="${x}" y="${y}" font-size="12" font-family="monospace" fill="${o||"var(--fg)"}" ${o?'font-weight="700"':""}>${s}</text>`}
+function schem(s,b,mode,done){const m=(s>>7)&1,fb=mode=="aug"?m:m^b,K="var(--bad)",X=c=>40+c*70,yc=120,aug=mode=="aug";let h="";
+ for(let c=0;c<8;c++){const i=7-c,v=(s>>i)&1;h+=`<rect x="${X(c)}" y="102" width="46" height="36" rx="6" fill="${v?"var(--ac)":"var(--bg)"}" stroke="var(--mut)" stroke-width="2"/><text x="${X(c)+23}" y="126" text-anchor="middle" font-size="16" font-family="monospace" fill="${v?"#fff":"var(--fg)"}">${v}</text><text x="${X(c)+23}" y="154" text-anchor="middle" font-size="11" fill="var(--mut)">b${i}</text>`}
+ for(let b2=0;b2<7;b2++){const x1=X(b2+1),x2=X(b2)+46,v=(s>>(6-b2))&1,tap=b2>=5;
+  if(!tap)h+=ln(x1,yc,x2,yc,v,0,1);else{const xm=(x1+x2)/2;h+=ln(x1,yc,xm+11,yc,v)+ln(xm,70,xm,yc-11,fb,K,1)+xr(xm,yc,fb)+ln(xm-11,yc,x2,yc,v^fb,0,1)}}
+ h+=ln(63,102,63,40,m)+ln(63,40,680,40,m)+txt(70,34,"MSB="+m);
+ h+=ln(680,70,448,70,fb,K)+ln(610,70,610,aug?yc-11:yc,fb,K,aug);
+ const dOn=!done&&b;
+ if(aug){h+=ln(680,40,680,70,fb,K)+ln(780,yc,621,yc,dOn,0,1)+xr(610,yc,fb)+ln(599,yc,576,yc,(!done&&b)^fb,0,1)+txt(700,yc-8,"d_in="+(done?"–":b))}
+ else{h+=ln(680,40,680,44,m)+ln(680,66,680,70,fb,K)+ln(780,55,691,55,dOn,0,1)+xr(680,55,fb)+ln(610,yc,576,yc,fb,K,1)+txt(700,43,"d_in="+(done?"–":b))}
+ h+=txt(520,62,"fb="+fb+(aug?" (= MSB)":" (= MSB ⊕ d_in)"),K);
+ return `<svg viewBox="0 0 800 170" style="width:100%;max-width:800px">${defs()}${h}</svg>`}
+function mk(id,mode){const r=$(id);r.innerHTML=`<div class=row><label>Init I (hex) <input class=ini value="00"></label><button class=st>Clock ▶</button><button class="au g">Auto</button><button class="rs g">Reset</button></div><div class=sch></div><div class=info></div><div class=str></div>`;
+ const q=c=>r.querySelector(c),total=mode=="aug"?16:8;let s,t,tm;
+ const stream=()=>mode=="aug"?M().concat(Array(8).fill(0)):M();
+ function reset(){clearInterval(tm);tm=null;s=(parseInt(q(".ini").value,16)||0)&255;t=0;draw()}
+ function draw(){MID=id;const st=stream(),b=t<total?st[t]:0;q(".sch").innerHTML=schem(s,b,mode,t>=total);
+  q(".info").innerHTML=`<p class=mono>clock ${t}/${total} &nbsp; state=${bitsOf(s,8).join("")} (${hex(s)})</p>`+(t==total?`<p><b class=ok>Done after ${t} clocks → remainder ${hex(s)}</b>${mode=="aug"?"":" (no zeros needed)"}</p>`:"");
+  q(".str").innerHTML="input: "+st.map((b2,i)=>`<span class="${i<t?"d":i==t?"n":""}${mode=="aug"&&i>=8?" z":""}">${b2}</span>`).join("")}
+ function step(){if(t>=total){clearInterval(tm);return}s=next(mode,s,stream()[t])[0];t++;draw()}
+ q(".st").onclick=step;q(".rs").onclick=reset;q(".ini").oninput=reset;
+ q(".au").onclick=()=>{if(tm){clearInterval(tm);tm=null}else{if(t>=total)reset();tm=setInterval(step,600)}};reset();return reset}
+function drawPar(){MID="par";const L=run("aug",0),X=c=>50+c*70,Y=t=>20+t*66,ch=28,w=46,H=Y(16)+ch+16,K="var(--bad)",st=t=>t?L[t-1].s:0;let h="";
+ for(let t=1;t<=16;t++){const o=st(t-1),f=(o>>7)&1,b=L[t-1].b,on=t<=pr,yb=Y(t-1)+ch,yt=Y(t),ym=(yb+yt)/2,x0=X(0)+23,x7=X(7)+23;
+  h+=ln(x0,yb,x0,ym,on&&f,K)+ln(x0,ym,x7,ym,on&&f,K);
+  for(let c=0;c<8;c++){const i=7-c,xn=X(c)+23,xo=X(c+1)+23,v=i?(o>>(i-1))&1:0;
+   if(i>=3)h+=ln(xo,yb,xn,yt,on&&v,0,1);
+   else if(i>0)h+=ln(xo,yb,xn,ym,on&&v)+xr(xn,ym,on&&f)+ln(xn,ym+11,xn,yt,on&&(v^f),0,1);
+   else h+=ln(x7+60,ym,x7+11,ym,on&&b,0,1)+xr(xn,ym,on&&f)+ln(xn,ym+11,xn,yt,on&&(b^f),0,1)+txt(x7+66,ym+4,"d_in="+(on?b:"?"))}}
+ for(let c=0;c<8;c++)h+=`<text x="${X(c)+23}" y="14" text-anchor="middle" font-size="10" fill="var(--mut)">b${7-c}</text>`;
+ for(let t=0;t<=16;t++){const s=st(t),on=t<=pr;for(let c=0;c<8;c++){const v=(s>>(7-c))&1;h+=`<rect x="${X(c)}" y="${Y(t)}" width="${w}" height="${ch}" rx="5" fill="${on&&v?"var(--ac)":"var(--bg)"}" stroke="var(--mut)" stroke-width="2" ${on?"":'stroke-dasharray="4 3" opacity=".5"'}/><text x="${X(c)+23}" y="${Y(t)+19}" text-anchor="middle" font-size="14" font-family="monospace" fill="${on&&v?"#fff":"var(--fg)"}">${on?v:""}</text>`}
+  h+=txt(4,Y(t)+19,t?"t="+t:"init","var(--mut)".replace("var(--mut)","var(--mut)"));if(t==16&&pr>=16)h+=txt(X(7)+w+14,Y(t)+19,"→ "+hex(s),"var(--ok)")}
+ $("par").innerHTML=`<svg viewBox="0 0 760 ${H}" style="width:100%;max-width:760px">${defs()}${h}</svg>`}
+// nav
+const SL=[...document.querySelectorAll(".sl")];let cur=0;
+function go(n){cur=Math.max(0,Math.min(SL.length-1,n));SL.forEach((e,i)=>e.classList.toggle("on",i==cur));$("pg").textContent=(cur+1)+" / "+SL.length;scrollTo(0,0)}
+$("pv").onclick=()=>go(cur-1);$("nx").onclick=()=>go(cur+1);
+addEventListener("keydown",e=>{if(e.target.tagName=="INPUT")return;if(e.key=="ArrowRight")go(cur+1);if(e.key=="ArrowLeft")go(cur-1)});go(0);
+</script></body></html>
